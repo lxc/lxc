@@ -117,6 +117,22 @@ if run_cmd "$LXC_USER_NIC create $lxcpath $lxcname $p1 veth usernic-br0 xx4"; th
 	exit 1
 fi
 
+# Allow usernic-user one veth on the second bridge
+echo "usernic-user veth usernic-br1 1" >> /etc/lxc/lxc-usernet
+
+# A quota is per bridge: the two veths on usernic-br0 must not count
+# against the quota of usernic-br1, so this should succeed
+if ! run_cmd "$LXC_USER_NIC create $lxcpath $lxcname $p1 veth usernic-br1 xx7"; then
+	echo "FAIL: nics on usernic-br0 were counted against the quota of usernic-br1"
+	exit 1
+fi
+
+# Assign one more veth to the second bridge, should fail
+if run_cmd "$LXC_USER_NIC create $lxcpath $lxcname $p1 veth usernic-br1 xx8"; then
+	echo "FAIL: able to create second nic on usernic-br1"
+	exit 1
+fi
+
 # Shut down and restart the container, should be able to assign more nics
 run_cmd "lxc-stop -n b1 -k"
 run_cmd "lxc-start -n b1 -d"
