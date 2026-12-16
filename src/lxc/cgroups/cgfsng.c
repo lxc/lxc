@@ -3077,7 +3077,7 @@ static inline bool unified_cgroup(const char *line)
 	return *line == '0';
 }
 
-static inline char *current_unified_cgroup(bool relative, char *line)
+static inline char *current_unified_cgroup(char *line)
 {
 	char *current_cgroup;
 
@@ -3085,10 +3085,6 @@ static inline char *current_unified_cgroup(bool relative, char *line)
 
 	if (!abspath(line))
 		return ERR_PTR(-EINVAL);
-
-	/* remove init.scope */
-	if (!relative)
-		line = prune_init_scope(line);
 
 	/* create a relative path */
 	line = deabs(line);
@@ -3257,7 +3253,7 @@ static int __initialize_cgroups(struct cgroup_ops *ops, bool relative,
 	 * cgroups as our base in that case.
 	 */
 	if (!relative && (geteuid() == 0))
-		cgroup_info = read_file_at(-EBADF, "/proc/1/cgroup", PROTECT_OPEN, 0);
+		cgroup_info = strdup("0::/");
 	else
 		cgroup_info = read_file_at(-EBADF, "/proc/self/cgroup", PROTECT_OPEN, 0);
 	if (!cgroup_info)
@@ -3282,7 +3278,7 @@ static int __initialize_cgroups(struct cgroup_ops *ops, bool relative,
 			if (conf->cgroup_meta.systemd_scope)
 				current_cgroup = cgroup_relpath(conf->cgroup_meta.systemd_scope);
 			if (IS_ERR_OR_NULL(current_cgroup))
-				current_cgroup = current_unified_cgroup(relative, line);
+				current_cgroup = current_unified_cgroup(line);
 			if (IS_ERR(current_cgroup))
 				return PTR_ERR(current_cgroup);
 
