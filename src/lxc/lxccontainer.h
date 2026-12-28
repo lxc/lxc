@@ -1011,6 +1011,8 @@ struct lxc_console_log {
 	/* This specifies the maximum size to read from the ringbuffer. Setting
 	 * it to 0 means that the a read can be as big as the whole ringbuffer.
 	 * On return callers can check how many bytes were actually read.
+	 * Reading does not remove the data from the ringbuffer: it stays until
+	 * it is overwritten by new output or cleared with "clear".
 	 * If "read" and "clear" are set to false and a non-zero value is
 	 * specified then up to "read_max" bytes of data will be discarded from
 	 * the ringbuffer.

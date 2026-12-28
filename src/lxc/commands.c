@@ -312,7 +312,21 @@ static ssize_t lxc_cmd_rsp_recv(int sock, struct lxc_cmd_rr *cmd)
 			return syserror_set(-ENOMEM, "Failed to prepare response buffer for command \"%s\"",
 					    cur_cmdstr);
 
-		bytes_recv = lxc_recv_nointr(sock, rsp->data, rsp->datalen, 0);
+		/* recv() on a stream socket can return less than the
+		 * requested amount, so keep receiving until all response
+		 * data has arrived or the peer closed the connection. */
+		bytes_recv = 0;
+		while (bytes_recv < rsp->datalen) {
+			ssize_t n = lxc_recv_nointr(sock, rsp->data + bytes_recv,
+						    rsp->datalen - bytes_recv, 0);
+			if (n < 0)
+				return syserror("Failed to receive response data for command \"%s\": %zd != %d",
+						cur_cmdstr, bytes_recv, rsp->datalen);
+			if (n == 0)
+				break;
+
+			bytes_recv += n;
+		}
 		if (bytes_recv != rsp->datalen)
 			return syserror("Failed to receive response data for command \"%s\": %zd != %d",
 					cur_cmdstr, bytes_recv, rsp->datalen);
@@ -348,6 +362,8 @@ static ssize_t lxc_cmd_rsp_recv(int sock, struct lxc_cmd_rr *cmd)
 static int __lxc_cmd_rsp_send(int fd, struct lxc_cmd_rsp *rsp)
 {
 	ssize_t ret;
+	size_t left;
+	void *ptr;
 
 	ret = lxc_send_nointr(fd, rsp, sizeof(*rsp), MSG_NOSIGNAL);
 	if (ret < 0 || (size_t)ret != sizeof(*rsp))
@@ -356,9 +372,22 @@ static int __lxc_cmd_rsp_send(int fd, struct lxc_cmd_rsp *rsp)
 	if (!rsp->data || rsp->datalen <= 0)
 		return 0;
 
-	ret = lxc_send_nointr(fd, rsp->data, rsp->datalen, MSG_NOSIGNAL);
-	if (ret < 0 || ret != (ssize_t)rsp->datalen)
-		return syswarn("Failed to send command response %zd", ret);
+	/* The response data may be larger than the socket buffer, so send()
+	 * can accept only part of it. Keep sending until all data is sent. */
+	left = rsp->datalen;
+	ptr = rsp->data;
+	while (left > 0) {
+		ret = lxc_send_nointr(fd, ptr, left, MSG_NOSIGNAL);
+		if (ret < 0)
+			return syswarn("Failed to send command response %zd", ret);
+		if (ret == 0) {
+			errno = EPIPE;
+			return syswarn("Failed to send command response %zd", ret);
+		}
+
+		ptr += ret;
+		left -= ret;
+	}
 
 	return 0;
 }
@@ -464,11 +493,14 @@ static int lxc_cmd_send(const char *name, struct lxc_cmd_rr *cmd,
 		if (cmd->req.datalen <= 0)
 			return move_fd(client_fd);
 
-		errno = EMSGSIZE;
 		ret = lxc_send_nointr(client_fd, (void *)cmd->req.data,
 				      cmd->req.datalen, MSG_NOSIGNAL);
-		if (ret < 0 || ret != (ssize_t)cmd->req.datalen)
+		if (ret < 0)
 			return -1;
+		if (ret != (ssize_t)cmd->req.datalen) {
+			errno = EMSGSIZE;
+			return -1;
+		}
 	}
 
 	return move_fd(client_fd);
@@ -1589,9 +1621,13 @@ static int lxc_cmd_console_log_callback(int fd, struct lxc_cmd_req *req,
 		goto out;
 
 	rsp.ret = 0;
+	/* Reading the console log returns the current contents of the
+	 * ringbuffer without consuming them, so the same window can be read
+	 * again. Older data rolls off the front when new output fills the
+	 * buffer, and an explicit clear empties it. */
 	if (log->clear)
 		lxc_ringbuf_clear(buf); /* clear the ringbuffer */
-	else if (rsp.datalen > 0)
+	else if (!log->read && rsp.datalen > 0)
 		lxc_ringbuf_move_read_addr(buf, rsp.datalen);
 
 out:
