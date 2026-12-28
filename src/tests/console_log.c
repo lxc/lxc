@@ -99,7 +99,27 @@ int main(int argc, char *argv[])
 			  " bytes from console log. Contents are \"%s\"\n",
 			  *log.read_max, log.data);
 		free(log.data);
+		log.data = NULL;
 	}
+
+	/* Reading the console log must not consume the ringbuffer, so a
+	 * second read must still return data. */
+	log.clear = false;
+	log.read_max = &(uint64_t){0};
+	log.read = true;
+
+	ret = c->console_log(c, &log);
+	if (ret < 0) {
+		lxc_error("%s - Failed to retrieve console log a second time \n", strerror(-ret));
+		goto on_error_stop;
+	}
+	if (*log.read_max == 0) {
+		lxc_error("%s\n", "Second console log read returned no data");
+		goto on_error_stop;
+	}
+	lxc_debug("Second read retrieved %" PRIu64 " bytes from console log\n", *log.read_max);
+	free(log.data);
+	log.data = NULL;
 
 	/* Leave another two seconds to ensure boot is finished. */
 	sleep(2);
