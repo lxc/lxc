@@ -1560,6 +1560,14 @@ retry:
 	if (bytes != (ssize_t)msg_base_size) {
 		SYSERROR("Failed to receive message from seccomp proxy");
 		seccomp_notify_default_answer(fd, req, resp, hdlr);
+
+		/*
+		 * If this was a timeout, the proxy may still send a response.
+		 * Use a new connection so that it isn't mistaken for the
+		 * response to the next request.
+		 */
+		if (seccomp_notify_reconnect(hdlr))
+			WARN("Failed to reconnect to seccomp proxy");
 		goto out;
 	}
 
