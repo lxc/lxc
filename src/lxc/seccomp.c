@@ -1265,6 +1265,22 @@ int lxc_seccomp_load(struct lxc_conf *conf)
 	if (!use_seccomp(conf))
 		return 0;
 
+#if HAVE_DECL_SECCOMP_NOTIFY_FD && HAVE_SCMP_FILTER_CTX && (SCMP_VER_MAJOR > 2 || (SCMP_VER_MAJOR == 2 && SCMP_VER_MINOR >= 6))
+	/*
+	 * The proxy may write to the memory of the calling process, so the
+	 * system call must not be interrupted by non-fatal signals once the
+	 * notification was received. Loading the filter fails if the kernel
+	 * doesn't support this (before 5.19), which is API level 7.
+	 */
+	if (conf->seccomp.notifier.wants_supervision && seccomp_api_get() >= 7) {
+		ret = seccomp_attr_set(conf->seccomp.seccomp_ctx, SCMP_FLTATR_CTL_WAITKILL, 1);
+		if (ret < 0) {
+			errno = -ret;
+			SYSWARN("Failed to make seccomp notifications wait killable");
+		}
+	}
+#endif
+
 #if HAVE_SCMP_FILTER_CTX
 	ret = seccomp_load(conf->seccomp.seccomp_ctx);
 #else
